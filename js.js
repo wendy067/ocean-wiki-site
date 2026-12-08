@@ -55,40 +55,43 @@ if (botaoTema) {
 // Seleciona o formulário de inscrição no Clube do Oceano
 const formularioMissao = document.querySelector("#mission-form");
 
-// Seleciona o campo de entrada de texto para o nome completo
-const inputNomeMissao = document.querySelector("#mission-name");
-
-// Seleciona o campo de entrada de texto para o e-mail
-const inputEmailMissao = document.querySelector("#mission-email");
-
 // Seleciona a caixa de texto destinada a exibir mensagens de feedback ou erro para o usuário
 const statusFormularioMissao = document.querySelector("#mission-status");
 
-// Evento de submissão do formulário com validação de dados e prevenção do envio padrão
-if (formularioMissao) {
-  formularioMissao.addEventListener("submit", (eventoDeSubmissao) => {
-    // Impede o envio padrão e o recarregamento da página
+if (formularioMissao && statusFormularioMissao) {
+  formularioMissao.addEventListener("submit", async (eventoDeSubmissao) => {
     eventoDeSubmissao.preventDefault();
+    const botaoEnvio = formularioMissao.querySelector('button[type="submit"]');
+    if (botaoEnvio) {
+      botaoEnvio.disabled = true;
+    }
+    statusFormularioMissao.textContent = "Enviando seu cadastro...";
 
-    // Captura os valores digitados nos inputs removendo espaços em branco nas pontas
-    const nomeInformado = inputNomeMissao.value.trim();
-    const emailInformado = inputEmailMissao.value.trim();
-
-    // Validação lógica para checar se os campos obrigatórios estão preenchidos
-    if (nomeInformado !== "" && emailInformado !== "") {
-      statusFormularioMissao.textContent =
-        "Obrigado pelo apoio, " + nomeInformado + "! Sua inscrição no Clube do Oceano foi registrada para " + emailInformado + ".";
-
-      // Limpa os campos do formulário após a confirmação
+    try {
+      const resposta = await fetch(formularioMissao.action, {
+        method: "POST",
+        headers: { Accept: "application/json" },
+        body: new FormData(formularioMissao)
+      });
+      let resultado;
+      try {
+        resultado = await resposta.json();
+      } catch {
+        throw new Error("O servidor retornou uma resposta inválida. Tente novamente mais tarde.");
+      }
+      if (!resposta.ok || !resultado.ok) {
+        throw new Error(resultado.mensagem || "Não foi possível enviar o cadastro.");
+      }
+      statusFormularioMissao.textContent = resultado.mensagem;
       formularioMissao.reset();
-
-      // Utiliza setTimeout para limpar a mensagem de feedback após 6 segundos (6000 milissegundos)
-      setTimeout(() => {
-        statusFormularioMissao.textContent = "";
-      }, 6000);
-    } else {
-      statusFormularioMissao.textContent =
-        "Por favor, preencha seu nome completo e e-mail para concluir a inscrição.";
+    } catch (erroDeEnvio) {
+      statusFormularioMissao.textContent = erroDeEnvio instanceof Error && erroDeEnvio.name === "Error"
+        ? erroDeEnvio.message
+        : "Não foi possível conectar ao servidor. Tente novamente mais tarde.";
+    } finally {
+      if (botaoEnvio) {
+        botaoEnvio.disabled = false;
+      }
     }
   });
 }

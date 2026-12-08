@@ -3,10 +3,10 @@
  * API de inscrição no Clube do Oceano.
  *
  * Configure no servidor as variáveis de ambiente:
- *   DB_HOST, DB_NAME, DB_USER e DB_PASSWORD
+ *   DB_HOST, DB_NAME, DB_USER, DB_PASSWORD, SITE_OPERATOR_NAME e PRIVACY_CONTACT_EMAIL
  *
- * Espera POST com JSON (ou formulário URL-encoded) contendo:
- *   nome, email, cpf (opcional), telefone (opcional), consentimento
+ * Espera POST com JSON ou formulário contendo nome, email, aviso_privacidade,
+ * consentimento opcional e telefone opcional.
  */
 declare(strict_types=1);
 
@@ -35,26 +35,58 @@ if ($tipoConteudo === 'application/json') {
     $entrada = $_POST;
 }
 
-$nome = trim((string)($entrada['nome'] ?? ''));
-$email = trim((string)($entrada['email'] ?? ''));
-$cpf = trim((string)($entrada['cpf'] ?? ''));
-$telefone = trim((string)($entrada['telefone'] ?? ''));
-$consentimento = filter_var($entrada['consentimento'] ?? false, FILTER_VALIDATE_BOOLEAN);
+foreach (['nome', 'email', 'telefone'] as $campo) {
+    if (isset($entrada[$campo]) && !is_string($entrada[$campo])) {
+        responder(422, ['ok' => false, 'mensagem' => 'Os dados enviados não são válidos.']);
+    }
+}
 
-if ($nome === '' || mb_strlen($nome) > 100) {
+$valorConsentimento = $entrada['consentimento'] ?? false;
+if (
+    (!is_bool($valorConsentimento) && !is_string($valorConsentimento) && !is_int($valorConsentimento))
+    || (isset($entrada['aviso_privacidade'])
+        && !is_bool($entrada['aviso_privacidade'])
+        && !is_string($entrada['aviso_privacidade'])
+        && !is_int($entrada['aviso_privacidade']))
+) {
+    responder(422, ['ok' => false, 'mensagem' => 'Os dados enviados não são válidos.']);
+}
+
+$nome = trim($entrada['nome'] ?? '');
+$email = trim($entrada['email'] ?? '');
+$telefone = trim($entrada['telefone'] ?? '');
+$tamanhoNome = preg_match_all('/./us', $nome, $matches);
+$consentimento = filter_var($valorConsentimento, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
+$avisoAceito = filter_var($entrada['aviso_privacidade'] ?? false, FILTER_VALIDATE_BOOLEAN);
+
+if ($tamanhoNome === false || $tamanhoNome < 2 || $tamanhoNome > 100 || preg_match('/[\x00-\x1F\x7F]/', $nome)) {
     responder(422, ['ok' => false, 'mensagem' => 'Informe seu nome (até 100 caracteres).']);
 }
-if (!filter_var($email, FILTER_VALIDATE_EMAIL) || mb_strlen($email) > 150) {
+if (strlen($email) > 150 || !filter_var($email, FILTER_VALIDATE_EMAIL)) {
     responder(422, ['ok' => false, 'mensagem' => 'Informe um endereço de e-mail válido.']);
 }
-if ($cpf !== '' && mb_strlen($cpf) > 14) {
-    responder(422, ['ok' => false, 'mensagem' => 'O CPF deve ter no máximo 14 caracteres.']);
+if (
+    strlen($telefone) > 20
+    || ($telefone !== '' && !preg_match('/\A[0-9+\s().-]{8,20}\z/D', $telefone))
+) {
+    responder(422, ['ok' => false, 'mensagem' => 'Confira o telefone informado ou deixe o campo em branco.']);
 }
-if ($telefone !== '' && mb_strlen($telefone) > 20) {
-    responder(422, ['ok' => false, 'mensagem' => 'O telefone deve ter no máximo 20 caracteres.']);
+if (!$avisoAceito) {
+    responder(422, ['ok' => false, 'mensagem' => 'Leia e confirme o Aviso de Privacidade antes de enviar o cadastro.']);
 }
-if (!$consentimento) {
-    responder(422, ['ok' => false, 'mensagem' => 'É necessário aceitar o consentimento para concluir a inscrição.']);
+if ($consentimento === null) {
+    responder(422, ['ok' => false, 'mensagem' => 'A opção de receber novidades não é válida.']);
+}
+
+$responsavel = trim((string) (getenv('SITE_OPERATOR_NAME') ?: ''));
+$contatoPrivacidade = getenv('PRIVACY_CONTACT_EMAIL');
+if (
+    !$responsavel
+    || !$contatoPrivacidade
+    || !filter_var($contatoPrivacidade, FILTER_VALIDATE_EMAIL)
+) {
+    error_log('Ocean Wiki: SITE_OPERATOR_NAME e PRIVACY_CONTACT_EMAIL precisam estar configurados.');
+    responder(503, ['ok' => false, 'mensagem' => 'O serviço de inscrição está temporariamente indisponível.']);
 }
 
 $host = getenv('DB_HOST') ?: 'localhost';
@@ -80,19 +112,18 @@ try {
     );
 
     $sql = 'INSERT INTO apoiadores_clube
-                (nome_completo, email, cpf, telefone, aceitou_novidades)
+                (nome_completo, email, telefone, valor_mensal, aceitou_novidades)
             VALUES
-                (:nome, :email, :cpf, :telefone, :consentimento)';
+                (:nome, :email, :telefone, 0.00, :consentimento)';
     $stmt = $pdo->prepare($sql);
     $stmt->execute([
         ':nome' => $nome,
         ':email' => $email,
-        ':cpf' => $cpf !== '' ? $cpf : null,
         ':telefone' => $telefone !== '' ? $telefone : null,
-        ':consentimento' => 1,
+        ':consentimento' => $consentimento ? 1 : 0,
     ]);
 
-    responder(201, ['ok' => true, 'mensagem' => 'Inscrição registrada com sucesso.']);
+    responder(201, ['ok' => true, 'mensagem' => 'Cadastro registrado. Nenhuma doação ou cobrança foi processada.']);
 } catch (PDOException $erro) {
     // A tabela define e-mail único; não exponha detalhes da conexão nem do banco ao visitante.
     if ($erro->getCode() === '23000') {
